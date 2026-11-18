@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { SftpEntry, SftpQueueResult, SftpTransferItem, SftpTransferStatus } from '../../shared/sftp'
 import { createSessionStatusTracker, type TabConnectionStatus } from '../../shared/connection-status'
-import { joinRemotePath, parentRemotePath, selectSftpPaths, transferProgress } from '../../shared/sftp'
+import { joinRemotePath, normalizeRemotePath, parentRemotePath, selectSftpPaths, transferProgress } from '../../shared/sftp'
 import { LOCAL_COMPUTER_ROOT, localNavigationTarget, localTransferDirectory, type LocalEntry } from '../../shared/local-files'
 import { t } from '../i18n'
 import { confirmDialog } from '../dialog'
@@ -15,7 +15,14 @@ import UiIcon from './UiIcon.vue'
 
 type SftpPosition = 'right' | 'left' | 'top' | 'bottom'
 
-const props = defineProps<{ connectionId: string; embedded?: boolean; position?: SftpPosition; protocol?: 'sftp' | 'ftp' }>()
+const props = defineProps<{
+  connectionId: string
+  embedded?: boolean
+  position?: SftpPosition
+  protocol?: 'sftp' | 'ftp'
+  terminalConnected?: boolean
+  changeTerminalDirectory?: (directory: string) => Promise<void>
+}>()
 const emit = defineEmits<{ position: [position: SftpPosition]; 'connection-status': [status: TabConnectionStatus] }>()
 const connectionStore = useConnectionStore()
 const sshPassword = useSshPasswordStore()
@@ -28,6 +35,7 @@ const path = ref('/')
 const pathInput = ref('/')
 const entries = ref<SftpEntry[]>([])
 const loading = ref(true)
+const canChangeTerminalDirectory = computed(() => Boolean(props.changeTerminalDirectory && props.terminalConnected && sessionId.value && !loading.value))
 const errorMessage = ref('')
 const pendingFingerprint = ref('')
 const transfers = ref<SftpTransferItem[]>([])
@@ -218,6 +226,18 @@ async function refresh(nextPath = path.value): Promise<void> {
 function openEntry(entry: SftpEntry): void {
   if (entry.type === 'directory') void refresh(entry.path)
   else if (entry.type === 'file') void openRemoteFile(entry)
+}
+
+async function changeDirectoryInTerminal(directory = path.value): Promise<void> {
+  const changeDirectory = props.changeTerminalDirectory
+  if (!canChangeTerminalDirectory.value || !changeDirectory) return
+  entryMenu.value = null
+  errorMessage.value = ''
+  try {
+    await changeDirectory(normalizeRemotePath(directory))
+  } catch (error) {
+    showError(error)
+  }
 }
 
 async function refreshLocal(nextPath?: string): Promise<void> {
@@ -564,7 +584,12 @@ function closeEntryMenu(): void {
       </section></template>
       <template #second><section class="sftp-browser remote-browser" @dragover.prevent @drop.stop="dropOnRemote">
         <div class="sftp-browser-title"><span class="sftp-browser-mark remote" aria-hidden="true"><UiIcon name="cloud" /></span><strong>{{ t('remoteFiles') }}</strong><span class="sftp-entry-count">{{ entries.length }}</span></div>
-        <div class="sftp-browser-nav"><button :title="t('parentFolder')" :aria-label="t('parentFolder')" :disabled="!sessionId || path === '/'" @click="refresh(parentRemotePath(path))"><UiIcon name="arrowUp" /></button><form class="sftp-path" @submit.prevent="refresh(pathInput)"><input v-model="pathInput" :aria-label="t('remoteFiles')" :disabled="!sessionId"><button type="submit" :disabled="!sessionId">{{ t('go') }}</button></form><button :title="t('refresh')" :aria-label="t('refresh')" :disabled="!sessionId" @click="refresh()"><UiIcon name="refresh" /></button></div>
+        <div class="sftp-browser-nav">
+          <button :title="t('parentFolder')" :aria-label="t('parentFolder')" :disabled="!sessionId || path === '/'" @click="refresh(parentRemotePath(path))"><UiIcon name="arrowUp" /></button>
+          <form class="sftp-path" @submit.prevent="refresh(pathInput)"><input v-model="pathInput" :aria-label="t('remoteFiles')" :disabled="!sessionId"><button type="submit" :disabled="!sessionId">{{ t('go') }}</button></form>
+          <button v-if="changeTerminalDirectory" :title="t('terminalCurrentDirectory')" :aria-label="t('terminalCurrentDirectory')" :disabled="!canChangeTerminalDirectory" @click="changeDirectoryInTerminal()"><UiIcon name="terminal" /></button>
+          <button :title="t('refresh')" :aria-label="t('refresh')" :disabled="!sessionId" @click="refresh()"><UiIcon name="refresh" /></button>
+        </div>
         <div class="sftp-table-wrap">
           <table class="sftp-table">
             <thead><tr><th scope="col">{{ t('name') }}</th><th scope="col">{{ t('size') }}</th><th scope="col">{{ t('modified') }}</th><th scope="col">{{ t('actions') }}</th></tr></thead>
@@ -600,7 +625,13 @@ function closeEntryMenu(): void {
     </section>
     <div v-if="entryMenu" class="sftp-context-menu" :style="{ left: `${entryMenu.x}px`, top: `${entryMenu.y}px` }" @pointerdown.stop>
       <button v-if="entryMenu.side === 'local'" @click="runEntryAction('upload')"><UiIcon name="upload" /> {{ t('upload') }}</button>
-      <template v-else><button v-if="selectedEntries('remote').length === 1 && entryMenu.entry.type === 'file'" @click="runEntryAction('open')"><UiIcon name="file" /> {{ t('openFile') }}</button><button @click="runEntryAction('download')"><UiIcon name="download" /> {{ t('download') }}</button><button v-if="selectedEntries('remote').length === 1" @click="runEntryAction('rename')"><UiIcon name="edit" /> {{ t('rename') }}</button><button class="danger" @click="runEntryAction('remove')"><UiIcon name="trash" /> {{ t('remove') }}</button></template>
+      <template v-else>
+        <button v-if="changeTerminalDirectory && entryMenu.entry.type === 'directory'" :disabled="!canChangeTerminalDirectory" @click="changeDirectoryInTerminal(entryMenu.entry.path)"><UiIcon name="terminal" /> {{ t('terminalThisDirectory') }}</button>
+        <button v-if="selectedEntries('remote').length === 1 && entryMenu.entry.type === 'file'" @click="runEntryAction('open')"><UiIcon name="file" /> {{ t('openFile') }}</button>
+        <button @click="runEntryAction('download')"><UiIcon name="download" /> {{ t('download') }}</button>
+        <button v-if="selectedEntries('remote').length === 1" @click="runEntryAction('rename')"><UiIcon name="edit" /> {{ t('rename') }}</button>
+        <button class="danger" @click="runEntryAction('remove')"><UiIcon name="trash" /> {{ t('remove') }}</button>
+      </template>
     </div>
     <div v-if="creatingDirectory" class="modal-layer" @click.self="creatingDirectory = false">
       <form class="connection-dialog compact-dialog" @submit.prevent="submitDirectory">

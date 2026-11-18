@@ -6,3 +6,12 @@ export const CONNECTION_COLORS = ['#ff4d4f', '#fa8c16', '#fadb14', '#52c41a', '#
 export function initialTerminalInput(command?: string, lineEnding = '\r'): string {
   return (command || '').replace(/\r\n|\r|\n/g, lineEnding)
 }
+
+export function sshDirectoryInput(path: string): string | null {
+  if (!path.startsWith('/')) return null
+  for (let index = 0; index < path.length; index++) {
+    const code = path.charCodeAt(index)
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return null
+  }
+  return `cd -- '${path.replaceAll("'", "'\\''")}'\r`
+}

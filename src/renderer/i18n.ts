@@ -42,9 +42,17 @@ const connectionUiMessages = {
   en: { allConnections: 'All connections (double-click to open)', connect: 'Connect', paste: 'Paste', importConnections: 'Import connections JSON', exportConnections: 'Export connections JSON', importedConnections: 'Imported {count} connections', exportedConnections: 'Exported {count} connections', importFailed: 'Could not import connections', exportFailed: 'Could not export connections', lightMode: 'Light mode', darkMode: 'Dark mode', localFiles: 'Local', remoteFiles: 'Remote', chooseFolder: 'Choose folder', sftpLayout: 'SFTP dock position', dockRight: 'Right', dockLeft: 'Left', dockTop: 'Top', dockBottom: 'Bottom', collapseConnections: 'Collapse connections', expandConnections: 'Expand connections', showSftp: 'Open SFTP files', hideSftp: 'Close SFTP files', localShell: 'Local Shell', workingDirectory: 'Working directory', localShellUnavailable: 'Local shell is unavailable', serverOverview: 'Server overview', basicInfo: 'Basic information', user: 'User', system: 'System', uptime: 'Uptime', cpu: 'CPU', cpuCores: 'cores', loadAverage: 'Load average', memory: 'Physical memory', swap: 'Swap memory', disk: 'Root disk', networkReceived: 'Total received', networkSent: 'Total sent', processes: 'Processes', pid: 'PID', command: 'Process', serverStatusUnavailable: 'Could not read server status', noProcessData: 'No process data available', codexStatus: 'Codex usage', lastChecked: 'Last checked', codexStatusUnavailable: 'Could not read Codex usage', fiveHourQuota: '5-hour quota', weeklyQuota: '7-day quota', quotaWindow: '{hours}-hour quota', quotaRemaining: 'remaining', quotaUsed: 'Used', resetsAt: 'Resets', noQuotaData: 'No quota data available', dailyTokenUsage: 'Daily token usage', lifetimeTokens: 'Lifetime tokens', peakDailyTokens: 'Peak day' }
 } as const
 
-const localBrowserMessages = {
-  'zh-CN': { localComputer: '此电脑', localDesktop: '桌面', localDocuments: '文档', localDownloads: '下载' },
-  en: { localComputer: 'This computer', localDesktop: 'Desktop', localDocuments: 'Documents', localDownloads: 'Downloads' }
+const fileBrowserMessages = {
+  'zh-CN': {
+    localComputer: '此电脑', localDesktop: '桌面', localDocuments: '文档', localDownloads: '下载',
+    terminalCurrentDirectory: '终端切到当前目录', terminalThisDirectory: '终端切到此目录',
+    terminalDirectoryNeedsPrompt: '请先返回 SSH 终端的 Shell 提示符', terminalDirectoryUnsupported: '该路径无法安全输入到 SSH 终端'
+  },
+  en: {
+    localComputer: 'This computer', localDesktop: 'Desktop', localDocuments: 'Documents', localDownloads: 'Downloads',
+    terminalCurrentDirectory: 'Change terminal to current directory', terminalThisDirectory: 'Terminal here',
+    terminalDirectoryNeedsPrompt: 'Return to the SSH shell prompt first', terminalDirectoryUnsupported: 'This path cannot be sent safely to the SSH terminal'
+  }
 } as const
 
 const assetSettingsMessages = {
@@ -57,7 +65,7 @@ const workspaceStateMessages = {
   en: { authNone: 'Ask for password on connect', sshPasswordPrompt: 'SSH password authentication', sftpPasswordPrompt: 'SFTP password authentication', saveSshPassword: 'Save password for future connections', sshPasswordCountdown: 'Enter your password within {seconds} seconds', sshPasswordTimeout: 'Connection timed out: no password entered within 60 seconds', sshAuthenticate: 'Authenticate and connect', connectionFailed: 'Connection failed', dragGroup: 'Drag to reorder groups, or press Alt + Up / Down', showMoreTransfers: 'Show {count} more', themeLabel: 'Interface theme' }
 } as const
 
-type MessageKey = keyof typeof messages.en | keyof typeof phase6Messages.en | keyof typeof multiViewMessages.en | keyof typeof cellDataMessages.en | keyof typeof databaseUiMessages.en | keyof typeof connectionUiMessages.en | keyof typeof localBrowserMessages.en | keyof typeof assetSettingsMessages.en | keyof typeof workspaceStateMessages.en
+type MessageKey = keyof typeof messages.en | keyof typeof phase6Messages.en | keyof typeof multiViewMessages.en | keyof typeof cellDataMessages.en | keyof typeof databaseUiMessages.en | keyof typeof connectionUiMessages.en | keyof typeof fileBrowserMessages.en | keyof typeof assetSettingsMessages.en | keyof typeof workspaceStateMessages.en
 
 const stored = localStorage.getItem('remotehub.locale')
 export const locale = ref<Locale>(stored === 'en' || stored === 'zh-CN' ? stored : navigator.language.startsWith('zh') ? 'zh-CN' : 'en')
@@ -69,10 +77,10 @@ export function t(key: MessageKey, values: Record<string, string | number> = {})
   const databaseUi = databaseUiMessages[locale.value] as Record<string, string>
   const connectionUi = connectionUiMessages[locale.value] as Record<string, string>
   const defaults = messages[locale.value] as Record<string, string>
-  const localBrowser = localBrowserMessages[locale.value] as Record<string, string>
+  const fileBrowser = fileBrowserMessages[locale.value] as Record<string, string>
   const assetSettings = assetSettingsMessages[locale.value] as Record<string, string>
   const workspaceState = workspaceStateMessages[locale.value] as Record<string, string>
-  return Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, String(value)), workspaceState[key] || assetSettings[key] || localBrowser[key] || connectionUi[key] || databaseUi[key] || cellData[key] || multiView[key] || overrides[key] || defaults[key] || key)
+  return Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, String(value)), workspaceState[key] || assetSettings[key] || fileBrowser[key] || connectionUi[key] || databaseUi[key] || cellData[key] || multiView[key] || overrides[key] || defaults[key] || key)
 }
 
 export function toggleLocale(): void {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue'
 import type { Connection } from '../../shared/types'
 import type { TabConnectionStatus } from '../../shared/connection-status'
 import { useConnectionStore } from '../stores/connection'
@@ -19,6 +19,7 @@ const props = defineProps<{ shortcutModifier: string }>()
 const workspace = useWorkspaceStore()
 const connections = useConnectionStore()
 const tabStatuses = ref<Record<string, TabConnectionStatus>>({})
+const sshPanes = new Map<string, InstanceType<typeof TerminalPane>>()
 const workspaceContent = ref<HTMLElement | null>(null)
 const tabStrip = ref<HTMLElement | null>(null)
 const draggingTabId = ref('')
@@ -134,6 +135,17 @@ function statusFor(tabId: string): TabConnectionStatus {
   return tabStatuses.value[tabId] ?? 'closed'
 }
 
+function bindSshPane(tabId: string, pane: Element | ComponentPublicInstance | null): void {
+  if (pane) sshPanes.set(tabId, pane as InstanceType<typeof TerminalPane>)
+  else sshPanes.delete(tabId)
+}
+
+async function changeSshDirectory(tabId: string, directory: string): Promise<void> {
+  const pane = sshPanes.get(tabId)
+  if (!pane) throw new Error(t('sshUnavailable'))
+  await pane.changeDirectory(directory)
+}
+
 function statusText(tabId: string): string {
   const status = statusFor(tabId)
   return t(status === 'error' ? 'connectionFailed' : status)
@@ -232,8 +244,12 @@ function resizeWorkspaceWithKeyboard(axis: 'x' | 'y', event: KeyboardEvent): voi
           <div v-if="workspace.viewCount > 1" class="split-pane-heading"><select class="pane-connection-picker" :value="tab.id" :title="tab.title" :aria-label="t('selectViewConnection')" @change="workspace.showInPane(tab.id, ($event.target as HTMLSelectElement).value)"><option v-for="option in workspace.tabs.filter(item => item.closable)" :key="option.id" :value="option.id">{{ option.title }}</option></select><small v-if="workspace.activeId === tab.id">{{ t('focusedView') }}</small><button :title="t('closeView')" :aria-label="t('closeView')" @click.stop="workspace.closePane(tab.id)"><UiIcon name="close" /></button></div>
           <div class="workspace-pane-body">
             <SplitPane v-if="tab.type === 'terminal' && connectionFor(tab.connectionId)?.type === 'ssh'" class="ssh-workspace" :class="[`sftp-${tab.sftpPosition ?? 'bottom'}`, { 'second-collapsed': tab.sftpOpen === false }]" :direction="tab.sftpPosition === 'left' || tab.sftpPosition === 'right' ? 'horizontal' : 'vertical'" :reverse="tab.sftpPosition === 'left' || tab.sftpPosition === 'top'" :initial="60">
-              <template #first><TerminalPane :connection-id="tab.connectionId" :active="workspace.isVisible(tab.id)" :sftp-open="tab.sftpOpen !== false" @toggle-sftp="workspace.toggleSftp(tab.id)" @connection-status="setTabStatus(tab.id, $event)" /></template>
-              <template #second><SftpPane v-show="tab.sftpOpen !== false" :connection-id="tab.connectionId" embedded :position="tab.sftpPosition ?? 'bottom'" @position="workspace.setSftpPosition(tab.id, $event)" /></template>
+              <template #first>
+                <TerminalPane :ref="(pane) => bindSshPane(tab.id, pane)" :connection-id="tab.connectionId" :active="workspace.isVisible(tab.id)" :sftp-open="tab.sftpOpen !== false" @toggle-sftp="workspace.toggleSftp(tab.id)" @connection-status="setTabStatus(tab.id, $event)" />
+              </template>
+              <template #second>
+                <SftpPane v-show="tab.sftpOpen !== false" :connection-id="tab.connectionId" embedded :position="tab.sftpPosition ?? 'bottom'" :terminal-connected="statusFor(tab.id) === 'connected'" :change-terminal-directory="(directory) => changeSshDirectory(tab.id, directory)" @position="workspace.setSftpPosition(tab.id, $event)" />
+              </template>
             </SplitPane>
             <TerminalPane v-else-if="tab.type === 'terminal' && connectionFor(tab.connectionId)?.type === 'shell'" :connection-id="tab.connectionId" :active="workspace.isVisible(tab.id)" local @connection-status="setTabStatus(tab.id, $event)" />
             <SerialTerminalPane v-else-if="tab.type === 'terminal' && connectionFor(tab.connectionId)?.type === 'serial'" :connection-id="tab.connectionId" :active="workspace.isVisible(tab.id)" @connection-status="setTabStatus(tab.id, $event)" />

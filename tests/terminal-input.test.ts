@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { initialTerminalInput } from '../src/shared/terminal-input'
+import { initialTerminalInput, sshDirectoryInput } from '../src/shared/terminal-input'
 import { terminalClipboardKeyHandler } from '../src/renderer/terminal-clipboard'
 
 describe('initial terminal input', () => {
@@ -16,6 +16,20 @@ describe('initial terminal input', () => {
   it('translates existing line endings without duplicating CRLF', () => {
     expect(initialTerminalInput('a\nb\r\nc\rd', '\r\n')).toBe('a\r\nb\r\nc\r\nd')
     expect(initialTerminalInput('a\nb', '\n')).toBe('a\nb')
+  })
+})
+
+describe('SSH directory input', () => {
+  it('quotes the literal directory as one argument and sends Enter', () => {
+    expect(sshDirectoryInput('/')).toBe("cd -- '/'\r")
+    expect(sshDirectoryInput('/home/pi/中文目录 My Files')).toBe("cd -- '/home/pi/中文目录 My Files'\r")
+    expect(sshDirectoryInput("/home/pi/it's $data; `draft`\\notes")).toBe("cd -- '/home/pi/it'\\''s $data; `draft`\\notes'\r")
+  })
+
+  it('rejects relative paths and paths containing terminal control characters', () => {
+    for (const path of ['', '../home', '/folder\nnext', '/folder\r', '/folder\t', '/folder\u0000', '/folder\u001b', '/folder\u007f', '/folder\u009b']) {
+      expect(sshDirectoryInput(path)).toBeNull()
+    }
   })
 })
 

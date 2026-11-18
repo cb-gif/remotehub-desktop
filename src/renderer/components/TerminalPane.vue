@@ -7,6 +7,7 @@ import 'xterm/css/xterm.css'
 import type { CodexRateWindow, CodexStatus, CodexDailyUsage } from '../../shared/codex'
 import { remainingQuotaPercent } from '../../shared/codex'
 import { withoutAnsiBackgrounds } from '../../shared/ansi'
+import { sshDirectoryInput } from '../../shared/terminal-input'
 import type { ServerStatus, SshDataEvent, SshSessionStatus, SshStatusEvent } from '../../shared/ssh'
 import type { TabConnectionStatus } from '../../shared/connection-status'
 import { t } from '../i18n'
@@ -379,6 +380,19 @@ async function pasteClipboard(): Promise<void> {
     statusMessage.value = error instanceof Error ? error.message : unavailableMessage()
   }
 }
+
+async function changeDirectory(directory: string): Promise<void> {
+  const current = sessionId
+  const target = terminal
+  if (props.local || disposed || !current || !target || status.value !== 'connected') throw new Error(t('sshUnavailable'))
+  if (target.buffer.active.type === 'alternate') throw new Error(t('terminalDirectoryNeedsPrompt'))
+  const input = sshDirectoryInput(directory)
+  if (input === null) throw new Error(t('terminalDirectoryUnsupported'))
+  await window.api.ssh.write(current, input)
+  if (!disposed && sessionId === current && status.value === 'connected' && props.active) target.focus()
+}
+
+defineExpose({ changeDirectory })
 
 function selectAll(): void {
   terminal?.selectAll()
