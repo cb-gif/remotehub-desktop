@@ -11,6 +11,7 @@ import { sshErrorCode, type SshPasswordOptions } from '../../shared/ssh'
 import { MAX_TRANSFER_FILES } from '../../shared/transfer-limits'
 import { CredentialService } from './credentials'
 import { fingerprintHostKey, hostKeyState } from './host-key'
+import { assertRemoteDeleteTarget, removeRemoteDirectory } from './remote-delete'
 import { appError, StorageService } from './storage'
 import { TransferManager, type TransferControl, type TransferHooks } from './transfer-manager'
 
@@ -21,6 +22,7 @@ type SftpLike = {
   readdir(path: string, callback: (error: Error | undefined, list: SftpListItem[]) => void): void
   realpath(path: string, callback: (error: Error | undefined, resolved: string) => void): void
   stat(path: string, callback: (error: Error | undefined, attrs: SftpAttrs) => void): void
+  lstat(path: string, callback: (error: Error | undefined, attrs: SftpAttrs) => void): void
   mkdir(path: string, callback: (error?: Error) => void): void
   rename(oldPath: string, newPath: string, callback: (error?: Error) => void): void
   writeFile(path: string, data: Buffer, callback: (error?: Error) => void): void
@@ -195,9 +197,22 @@ export class SftpService {
     return { modifiedAt: Number(updated?.mtime || 0) * 1000 }
   }
 
-  remove(sessionId: string, path: string, type: SftpEntryType): Promise<void> {
+  async remove(sessionId: string, input: string, type: SftpEntryType): Promise<void> {
     if (type !== 'file' && type !== 'directory' && type !== 'link') throw appError('SFTP_ENTRY_TYPE_INVALID', 'Remote entry type is invalid')
-    return this.call(sessionId, type === 'directory' ? 'rmdir' : 'unlink', validateRemotePath(path))
+    const path = validateRemotePath(input)
+    assertRemoteDeleteTarget(path)
+    if (type !== 'directory') return this.call(sessionId, 'unlink', path)
+    await removeRemoteDirectory(path, {
+      list: async (directory) => {
+        const { sftp } = this.getSession(sessionId)
+        const attrs = await new Promise<SftpAttrs>((resolve, reject) => sftp.lstat(directory, (error, info) => error ? reject(toSftpError(error)) : resolve(info)))
+        if (modeType(attrs.mode) !== 'directory') throw appError('REMOTE_DELETE_TYPE_CHANGED', 'Remote folder changed; refresh the file list before deleting it')
+        return this.list(sessionId, directory)
+      },
+      unlink: (file) => this.call(sessionId, 'unlink', file),
+      rmdir: (directory) => this.call(sessionId, 'rmdir', directory),
+      validatePath: validateRemotePath
+    })
   }
 
   async enqueueUploads(sessionId: string, localPaths: string[], remoteDirectory: string, overwrite: boolean): Promise<SftpQueueResult> {

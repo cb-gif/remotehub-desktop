@@ -12,7 +12,7 @@ let pending: Promise<boolean> | null = null
 let settle: ((confirmed: boolean) => void) | null = null
 
 export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
-  if (pending) return pending
+  if (pending) return Promise.resolve(false)
   Object.assign(confirmState, options, { open: true, danger: options.danger ?? false })
   pending = new Promise((resolve) => { settle = resolve })
   return pending

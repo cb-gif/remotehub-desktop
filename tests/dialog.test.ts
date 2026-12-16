@@ -9,4 +9,17 @@ describe('confirmation dialog', () => {
     await expect(choice).resolves.toBe(true)
     expect(confirmState.open).toBe(false)
   })
+
+  it('does not use one confirmation to authorize a different action', async () => {
+    const close = confirmDialog({ title: 'Close', message: 'Close the window?', confirmText: 'Close' })
+    const remove = confirmDialog({ title: 'Delete', message: 'Delete this folder?', confirmText: 'Delete', danger: true })
+    try {
+      expect(confirmState.title).toBe('Close')
+      settleConfirm(true)
+      await expect(close).resolves.toBe(true)
+      await expect(remove).resolves.toBe(false)
+    } finally {
+      settleConfirm(false)
+    }
+  })
 })

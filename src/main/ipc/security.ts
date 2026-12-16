@@ -8,14 +8,18 @@ export function configureIpcSecurity(contents: () => WebContents | null, page: s
   trustedPage = page
 }
 
+function canonicalPageUrl(url: string): string {
+  const page = new URL(url)
+  page.hash = ''
+  if (process.platform === 'win32' && page.protocol === 'file:' && !page.hostname) {
+    // Chromium uppercases the drive letter of local Windows file URLs.
+    page.pathname = page.pathname.replace(/^\/[a-z]:\//, (drive) => drive.toUpperCase())
+  }
+  return page.href
+}
+
 export function isTrustedPage(url: string, expected: string): boolean {
-  try {
-    const actual = new URL(url)
-    const trusted = new URL(expected)
-    actual.hash = ''
-    trusted.hash = ''
-    return actual.href === trusted.href
-  } catch { return false }
+  try { return canonicalPageUrl(url) === canonicalPageUrl(expected) } catch { return false }
 }
 
 export function assertTrustedSender(event: IpcMainInvokeEvent): void {

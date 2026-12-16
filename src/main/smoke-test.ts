@@ -30,12 +30,14 @@ export async function runPackagedSmokeTest(window: BrowserWindow, directory: str
     const info = await window.api.app.getInfo();
     const group = await window.api.groups.save('Packaged smoke');
     const connection = await window.api.connections.save({connection:{name:'Smoke SQLite',type:'database',databaseType:'sqlite',host:${JSON.stringify(filename)},port:1,groupId:group.id}});
+    const tested = await window.api.connections.test(connection.id);
+    if (!tested.ok) throw new Error('SQLite connection test IPC failed: ' + tested.message);
     const session = await window.api.database.connect(connection.id);
     try {
       const result = await window.api.database.query(session.sessionId, {sql:'SELECT value FROM sample',page:0,pageSize:200});
       if (result.rows?.[0]?.[0] !== '{"release":true,"nested":[1,2]}') throw new Error('SQLite IPC query failed');
     } finally { await window.api.database.disconnect(session.sessionId); }
-    return {ok:true,version:info.version,platform:info.platform,offline:true,preload:true,csp:true,sqlite:true,serialBinding:true,pty:true,appIcon:true};
+    return {ok:true,version:info.version,platform:info.platform,offline:true,preload:true,csp:true,connectionTest:true,sqlite:true,serialBinding:true,pty:true,appIcon:true};
   })()`)
   return report as Record<string, unknown>
 }

@@ -72,6 +72,15 @@ describe('trusted IPC boundary', () => {
     expect(isTrustedPage('not a URL', page)).toBe(false)
   })
 
+  it('matches Chromium drive letter casing changes only for local Windows file URLs', () => {
+    const lowerDrive = 'file:///c:/RemoteHub/dist/index.html'
+    expect(isTrustedPage(page, lowerDrive)).toBe(process.platform === 'win32')
+    expect(isTrustedPage('file:///D:/RemoteHub/dist/index.html', lowerDrive)).toBe(false)
+    expect(isTrustedPage('file:///C:/remotehub/dist/index.html', lowerDrive)).toBe(false)
+    expect(isTrustedPage('file://server/C:/RemoteHub/dist/index.html', lowerDrive)).toBe(false)
+    expect(isTrustedPage('http://127.0.0.1:5173/C:/index.html', 'http://127.0.0.1:5173/c:/index.html')).toBe(false)
+  })
+
   it('registers every public IPC handler through the sender guard', () => {
     for (const file of ['app', 'connection', 'database', 'local-shell', 'serial', 'sftp', 'ssh']) {
       const source = readFileSync(resolve(`src/main/ipc/${file}.ipc.ts`), 'utf8')

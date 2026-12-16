@@ -36,8 +36,10 @@ let serial: SerialService | null = null
 let database: DatabaseService | null = null
 let localShell: LocalShellService | null = null
 const development = !app.isPackaged && app.commandLine.hasSwitch('dev')
-const rendererFile = join(__dirname, '..', '..', 'dist', 'index.html')
-configureIpcSecurity(() => mainWindow?.webContents || null, development ? 'http://127.0.0.1:5173/' : pathToFileURL(rendererFile).href)
+const rendererUrl = development
+  ? 'http://127.0.0.1:5173/'
+  : pathToFileURL(join(__dirname, '..', '..', 'dist', 'index.html')).href
+configureIpcSecurity(() => mainWindow?.webContents || null, rendererUrl)
 
 async function createWindow(): Promise<void> {
   mainWindow = new BrowserWindow({
@@ -71,12 +73,8 @@ async function createWindow(): Promise<void> {
     event.preventDefault()
     mainWindow?.webContents.send('app:close-requested')
   })
-  if (development) {
-    await mainWindow.loadURL('http://127.0.0.1:5173')
-    mainWindow.webContents.openDevTools({ mode: 'detach' })
-  } else {
-    await mainWindow.loadFile(rendererFile)
-  }
+  await mainWindow.loadURL(rendererUrl)
+  if (development) mainWindow.webContents.openDevTools({ mode: 'detach' })
   mainWindow.on('closed', () => { mainWindow = null })
   if (smokeDirectory) {
     const { runPackagedSmokeTest } = await import('./smoke-test')

@@ -10,6 +10,7 @@ import type { SessionConnectionStatusEvent } from '../../shared/connection-statu
 import { MAX_TRANSFER_FILES } from '../../shared/transfer-limits'
 import { joinRemotePath, normalizeRemotePath, type SftpConnectResult, type SftpEntry, type SftpEntryType, type SftpQueueResult, type SftpTransferConflict, type SftpTransferEvent, type SftpTransferItem } from '../../shared/sftp'
 import { CredentialService } from './credentials'
+import { assertRemoteDeleteTarget, removeRemoteDirectory } from './remote-delete'
 import { appError, StorageService } from './storage'
 import { assertUniqueLocalTargets, buildUploadPlan, safeLocalFileName, validateLocalDirectory, validateRemotePath, type FilePlan } from './sftp'
 import { TransferManager, type TransferControl, type TransferHooks } from './transfer-manager'
@@ -101,12 +102,24 @@ export class FtpService {
     })
   }
 
-  remove(sessionId: string, path: string, type: SftpEntryType): Promise<void> {
+  async remove(sessionId: string, path: string, type: SftpEntryType): Promise<void> {
     if (type !== 'file' && type !== 'directory' && type !== 'link') throw appError('FTP_ENTRY_TYPE_INVALID', 'Remote entry type is invalid')
     const remotePath = ftpPath(path)
+    assertRemoteDeleteTarget(remotePath)
     return this.run(sessionId, async (session) => {
-      if (type === 'directory') await session.client.removeEmptyDir(remotePath)
-      else await session.client.remove(remotePath)
+      const { client } = session
+      if (type !== 'directory') {
+        await client.remove(remotePath)
+        return
+      }
+      const entry = await this.remoteEntry(client, remotePath)
+      if (!entry?.isDirectory || entry.isSymbolicLink) throw appError('REMOTE_DELETE_TYPE_CHANGED', 'Remote folder changed; refresh the file list before deleting it')
+      await removeRemoteDirectory(remotePath, {
+        list: (directory) => this.readDirectory(client, directory),
+        unlink: (file) => client.remove(file),
+        rmdir: (directory) => client.removeEmptyDir(directory),
+        validatePath: ftpPath
+      })
     })
   }
 

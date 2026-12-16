@@ -35,6 +35,7 @@ const path = ref('/')
 const pathInput = ref('/')
 const entries = ref<SftpEntry[]>([])
 const loading = ref(true)
+const removingRemote = ref(false)
 const canChangeTerminalDirectory = computed(() => Boolean(props.changeTerminalDirectory && props.terminalConnected && sessionId.value && !loading.value))
 const errorMessage = ref('')
 const pendingFingerprint = ref('')
@@ -268,6 +269,11 @@ function localEntryName(entry: LocalEntry): string {
   return entry.name
 }
 
+function updateFileNameTooltip(event: MouseEvent): void {
+  const button = event.currentTarget as HTMLButtonElement
+  button.title = button.scrollWidth > button.clientWidth ? (button.textContent ?? '') : ''
+}
+
 function openLocalEntry(entry: LocalEntry): void {
   if (entry.type === 'directory') void refreshLocal(entry.path)
 }
@@ -364,12 +370,38 @@ async function removeEntry(entry: SftpEntry): Promise<void> {
 }
 
 async function removeEntries(items: SftpEntry[]): Promise<void> {
-  if (!sessionId.value || !items.length) return
+  const currentSession = sessionId.value
+  if (!currentSession || removingRemote.value || !items.length) return
+  const directory = normalizeRemotePath(path.value)
+  if (items.some((entry) => !entry.name || parentRemotePath(entry.path) !== directory || entry.path.slice(entry.path.lastIndexOf('/') + 1) !== entry.name)) {
+    errorMessage.value = t('deleteRemoteInvalidTarget')
+    return
+  }
   const names = items.slice(0, 3).map((entry) => entry.name).join(', ') + (items.length > 3 ? ` (+${items.length - 3})` : '')
-  if (!await confirmDialog({ title: t('confirmTitle'), message: t('deleteRemoteConfirm', { name: names }), confirmText: t('remove'), danger: true })) return
+  const message = t(items.some((entry) => entry.type === 'directory') ? 'deleteRemoteFolderConfirm' : 'deleteRemoteConfirm', { name: names })
+  if (!await confirmDialog({ title: t('confirmTitle'), message, confirmText: t('remove'), danger: true })) return
+  if (disposed || sessionId.value !== currentSession) return
+
+  const api = remoteApi.value
+  removingRemote.value = true
+  errorMessage.value = ''
+  let deletingName = items[0].name
+  let failure: string | undefined
   try {
-    await Promise.all(items.map((entry) => remoteApi.value.remove(sessionId.value, entry.path, entry.type)))
-  } catch (error) { showError(error) } finally { await refresh() }
+    for (const entry of items) {
+      if (disposed) break
+      deletingName = entry.name
+      if (sessionId.value !== currentSession) throw new Error(t('sftpUnavailable'))
+      await api.remove(currentSession, entry.path, entry.type)
+    }
+  } catch (error) {
+    const detail = error instanceof Error && error.message ? error.message : t('operationFailed')
+    failure = t('deleteRemoteFailed', { name: deletingName }) + ': ' + detail
+  } finally {
+    if (!disposed && sessionId.value === currentSession) await refresh()
+    if (!disposed && failure && (sessionId.value === currentSession || (!sessionId.value && !connecting))) errorMessage.value = failure
+    removingRemote.value = false
+  }
 }
 
 async function chooseUploadFiles(): Promise<void> {
@@ -576,14 +608,18 @@ function closeEntryMenu(): void {
               <tr v-if="localLoading"><td colspan="4" class="sftp-empty">{{ t('loading') }}</td></tr>
               <tr v-else-if="!localEntries.length"><td colspan="4" class="sftp-empty">{{ t('emptyFolder') }}</td></tr>
               <tr v-for="entry in localEntries" :key="entry.path" :class="{ selected: isSelected('local', entry.path) }" :draggable="!isLocalComputerRoot" @click="selectEntry($event, 'local', entry)" @dragstart="startEntryDrag($event, 'local', entry)" @dblclick="openLocalEntry(entry)" @contextmenu.prevent="showEntryMenu($event, 'local', entry)">
-                <td><FileTypeIcon :type="entry.type" :name="entry.name" /><button class="file-name" @keydown.enter.prevent="openLocalEntry(entry)">{{ localEntryName(entry) }}</button></td><td>{{ entry.type === 'directory' ? '—' : formatSize(entry.size) }}</td><td>{{ entry.modifiedAt ? new Date(entry.modifiedAt).toLocaleString() : '—' }}</td><td class="file-actions"><button v-if="!isLocalComputerRoot" @click.stop="queueUploads([entry.path])"><UiIcon name="upload" /> {{ t('upload') }}</button></td>
+                <td>
+                  <FileTypeIcon :type="entry.type" :name="entry.name" />
+                  <button class="file-name" @mouseenter="updateFileNameTooltip" @keydown.enter.prevent="openLocalEntry(entry)">{{ localEntryName(entry) }}</button>
+                </td>
+                <td>{{ entry.type === 'directory' ? '—' : formatSize(entry.size) }}</td><td>{{ entry.modifiedAt ? new Date(entry.modifiedAt).toLocaleString() : '—' }}</td><td class="file-actions"><button v-if="!isLocalComputerRoot" @click.stop="queueUploads([entry.path])"><UiIcon name="upload" /> {{ t('upload') }}</button></td>
               </tr>
             </tbody>
           </table>
         </div>
       </section></template>
       <template #second><section class="sftp-browser remote-browser" @dragover.prevent @drop.stop="dropOnRemote">
-        <div class="sftp-browser-title"><span class="sftp-browser-mark remote" aria-hidden="true"><UiIcon name="cloud" /></span><strong>{{ t('remoteFiles') }}</strong><span class="sftp-entry-count">{{ entries.length }}</span></div>
+        <div class="sftp-browser-title"><span class="sftp-browser-mark remote" aria-hidden="true"><UiIcon name="cloud" /></span><strong>{{ t('remoteFiles') }}</strong><span v-if="removingRemote" class="sftp-entry-count" role="status">{{ t('deletingRemote') }}</span><span v-else class="sftp-entry-count">{{ entries.length }}</span></div>
         <div class="sftp-browser-nav">
           <button :title="t('parentFolder')" :aria-label="t('parentFolder')" :disabled="!sessionId || path === '/'" @click="refresh(parentRemotePath(path))"><UiIcon name="arrowUp" /></button>
           <form class="sftp-path" @submit.prevent="refresh(pathInput)"><input v-model="pathInput" :aria-label="t('remoteFiles')" :disabled="!sessionId"><button type="submit" :disabled="!sessionId">{{ t('go') }}</button></form>
@@ -598,7 +634,11 @@ function closeEntryMenu(): void {
               <tr v-if="loading"><td colspan="4" class="sftp-empty">{{ t('loading') }}</td></tr>
               <tr v-else-if="!entries.length"><td colspan="4" class="sftp-empty">{{ t('emptyFolder') }}</td></tr>
               <tr v-for="entry in entries" :key="entry.path" :class="{ selected: isSelected('remote', entry.path) }" draggable="true" @click="selectEntry($event, 'remote', entry)" @dragstart="startEntryDrag($event, 'remote', entry)" @dblclick="openEntry(entry)" @contextmenu.prevent="showEntryMenu($event, 'remote', entry)">
-                <td><FileTypeIcon :type="entry.type" :name="entry.name" /><button class="file-name" @keydown.enter.prevent="openEntry(entry)">{{ entry.name }}</button></td><td>{{ entry.type === 'directory' ? '—' : formatSize(entry.size) }}</td><td>{{ entry.modifiedAt ? new Date(entry.modifiedAt).toLocaleString() : '—' }}</td><td class="file-actions compact"><button :title="t('download')" :aria-label="t('download')" @click.stop="download(entry)"><UiIcon name="download" /></button><button :title="t('rename')" :aria-label="t('rename')" @click.stop="renameEntry(entry)"><UiIcon name="edit" /></button><button class="danger" :title="t('remove')" :aria-label="t('remove')" @click.stop="removeEntry(entry)"><UiIcon name="trash" /></button></td>
+                <td>
+                  <FileTypeIcon :type="entry.type" :name="entry.name" />
+                  <button class="file-name" @mouseenter="updateFileNameTooltip" @keydown.enter.prevent="openEntry(entry)">{{ entry.name }}</button>
+                </td>
+                <td>{{ entry.type === 'directory' ? '—' : formatSize(entry.size) }}</td><td>{{ entry.modifiedAt ? new Date(entry.modifiedAt).toLocaleString() : '—' }}</td><td class="file-actions compact"><button :title="t('download')" :aria-label="t('download')" @click.stop="download(entry)"><UiIcon name="download" /></button><button :title="t('rename')" :aria-label="t('rename')" @click.stop="renameEntry(entry)"><UiIcon name="edit" /></button><button class="danger" :disabled="removingRemote || !sessionId" :title="t('remove')" :aria-label="t('remove')" @click.stop="removeEntry(entry)"><UiIcon name="trash" /></button></td>
               </tr>
             </tbody>
           </table>
@@ -630,7 +670,7 @@ function closeEntryMenu(): void {
         <button v-if="selectedEntries('remote').length === 1 && entryMenu.entry.type === 'file'" @click="runEntryAction('open')"><UiIcon name="file" /> {{ t('openFile') }}</button>
         <button @click="runEntryAction('download')"><UiIcon name="download" /> {{ t('download') }}</button>
         <button v-if="selectedEntries('remote').length === 1" @click="runEntryAction('rename')"><UiIcon name="edit" /> {{ t('rename') }}</button>
-        <button class="danger" @click="runEntryAction('remove')"><UiIcon name="trash" /> {{ t('remove') }}</button>
+        <button class="danger" :disabled="removingRemote || !sessionId" @click="runEntryAction('remove')"><UiIcon name="trash" /> {{ t('remove') }}</button>
       </template>
     </div>
     <div v-if="creatingDirectory" class="modal-layer" @click.self="creatingDirectory = false">
