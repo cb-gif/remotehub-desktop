@@ -12,7 +12,7 @@ import { joinRemotePath, normalizeRemotePath, type SftpConnectResult, type SftpE
 import { CredentialService } from './credentials'
 import { assertRemoteDeleteTarget, removeRemoteDirectory } from './remote-delete'
 import { appError, StorageService } from './storage'
-import { assertUniqueLocalTargets, buildUploadPlan, safeLocalFileName, validateLocalDirectory, validateRemotePath, type FilePlan } from './sftp'
+import { assertUniqueLocalTargets, buildUploadPlan, safeLocalFileName, validateLocalDirectory, validateRemotePath, type DirectoryPlan, type FilePlan } from './sftp'
 import { TransferManager, type TransferControl, type TransferHooks } from './transfer-manager'
 
 type FtpSession = {
@@ -128,9 +128,11 @@ export class FtpService {
     const directory = ftpPath(remoteDirectory)
     return this.run(sessionId, async (session) => {
       const { files, directories } = buildUploadPlan(localPaths, directory)
-      const conflicts = await this.uploadConflicts(session.client, files)
+      const { conflicts, missingDirectories } = await this.inspectUploadTargets(session.client, directory, files, directories)
       if (conflicts.length && !overwrite) return { transferIds: [], conflicts }
-      for (const item of directories.sort((a, b) => pathDepth(a.path) - pathDepth(b.path))) await session.client.ensureDir(ftpPath(item.path))
+      // A failed creation may mean another client already created the directory.
+      // Stop before queuing files instead of assuming that directory is empty.
+      for (const path of missingDirectories) await session.client.send('MKD ' + path)
       const directoryTimes = new Map(directories.map((item) => [item.path, item.modifiedAt]))
       const transferIds = files.map((file) => this.transfers.enqueue({
         sessionId,
@@ -255,19 +257,41 @@ export class FtpService {
     return (await client.list(posix.dirname(remotePath))).find((item) => item.name === name)
   }
 
-  private async uploadConflicts(client: Client, files: FilePlan[]): Promise<SftpTransferConflict[]> {
-    const conflicts: SftpTransferConflict[] = []
-    const directoryEntries = new Map<string, Set<string>>()
-    for (const file of files) {
-      const parent = posix.dirname(ftpPath(file.remotePath))
-      let names = directoryEntries.get(parent)
-      if (!names) {
-        names = new Set((await client.list(parent)).map((entry) => entry.name))
-        directoryEntries.set(parent, names)
+  private async inspectUploadTargets(
+    client: Client,
+    destination: string,
+    files: FilePlan[],
+    directories: DirectoryPlan[]
+  ): Promise<{ conflicts: SftpTransferConflict[]; missingDirectories: string[] }> {
+    const plannedDirectories = new Set(directories.map(({ path }) => ftpPath(path)))
+    const missing = new Set<string>()
+    const listings = new Map<string, Map<string, SftpEntryType>>()
+    async function existingType(path: string): Promise<SftpEntryType | undefined> {
+      const parent = posix.dirname(path)
+      if (missing.has(parent)) return
+      let entries = listings.get(parent)
+      if (!entries) {
+        entries = new Map((await client.list(parent)).map((entry) => [entry.name, ftpEntryType(entry)]))
+        listings.set(parent, entries)
       }
-      if (names.has(posix.basename(file.remotePath))) conflicts.push({ direction: 'upload', path: file.remotePath, name: file.relativePath })
+      return entries.get(posix.basename(path))
     }
-    return conflicts
+
+    for (const path of [...plannedDirectories].sort((a, b) => pathDepth(a) - pathDepth(b))) {
+      if (path === destination) continue
+      const type = await existingType(path)
+      if (!type) missing.add(path)
+      else if (type !== 'directory') throw appError('TRANSFER_DIRECTORY_CONFLICT', 'A remote file or link blocks the destination folder: ' + path)
+    }
+
+    const conflicts: SftpTransferConflict[] = []
+    for (const file of files) {
+      const path = ftpPath(file.remotePath)
+      const type = await existingType(path)
+      if (plannedDirectories.has(path) || type === 'directory') throw appError('TRANSFER_DIRECTORY_CONFLICT', 'A folder blocks the destination file: ' + path)
+      if (type) conflicts.push({ direction: 'upload', path, name: file.relativePath })
+    }
+    return { conflicts, missingDirectories: [...missing] }
   }
 
   private async collectDownloadPlan(client: Client, remoteDirectory: string, localDirectory: string, relativeDirectory: string, files: FilePlan[], directories: Set<string>, depth: number): Promise<void> {
